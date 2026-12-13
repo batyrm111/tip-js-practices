@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ApiError } from '../../src/errors.js';
+import { validateTaskInput } from '../../src/task-validation.js';
+import { parseFilters, parsePositiveId } from '../../src/validation.js';
+const categories=new Set([1,2,3]);
+test('parsePositiveId принимает диапазон integer PostgreSQL',()=>{assert.equal(parsePositiveId('1'),1);assert.equal(parsePositiveId('2147483647'),2147483647);});
+test('parsePositiveId отклоняет неоднозначные и недопустимые значения',()=>{for(const v of ['0','-1','+1','01','1.0',' 1','2147483648','abc'])assert.equal(parsePositiveId(v),null,v);});
+test('parseFilters разбирает полный набор фильтров',()=>{assert.deepEqual(parseFilters(new URLSearchParams({completed:'false',priority:'high',categoryId:'2',q:'  ПРОВЕР  '})),{completed:false,priority:'high',categoryId:2,q:'ПРОВЕР'});});
+test('parseFilters возвращает нейтральные значения без query',()=>{assert.deepEqual(parseFilters(new URLSearchParams()),{completed:null,priority:null,categoryId:null,q:''});});
+test('parseFilters отклоняет неизвестный и повторённый параметр',()=>{assert.throws(()=>parseFilters(new URLSearchParams('page=1')),(e)=>e instanceof ApiError&&e.code==='INVALID_QUERY');assert.throws(()=>parseFilters(new URLSearchParams('q=a&q=b')),(e)=>e instanceof ApiError&&e.code==='INVALID_QUERY');});
+test('validateTaskInput нормализует POST без изменения исходного объекта',()=>{const source={title:'  Новая задача  ',priority:'medium',categoryId:2};const result=validateTaskInput(source,{categoryIds:categories});assert.deepEqual(result,{title:'Новая задача',priority:'medium',categoryId:2});assert.equal(source.title,'  Новая задача  ');assert.notEqual(result,source);});
+test('validateTaskInput сохраняет false при частичном обновлении',()=>{assert.deepEqual(validateTaskInput({completed:false},{partial:true,categoryIds:categories}),{completed:false});});
+test('validateTaskInput отклоняет не-объект, массив и null',()=>{for(const v of [null,[], 'x',4])assert.throws(()=>validateTaskInput(v,{categoryIds:categories}),(e)=>e instanceof ApiError&&e.code==='VALIDATION_ERROR');});
+test('validateTaskInput сообщает обязательные и неизвестные поля POST',()=>{assert.throws(()=>validateTaskInput({title:'x',extra:1},{categoryIds:categories}),(e)=>e instanceof ApiError&&Boolean(e.details.priority)&&Boolean(e.details.categoryId)&&Boolean(e.details.extra));});
+test('validateTaskInput отклоняет пустой PATCH и несуществующую категорию',()=>{assert.throws(()=>validateTaskInput({},{partial:true,categoryIds:categories}),/Проверьте данные/);assert.throws(()=>validateTaskInput({categoryId:99},{partial:true,categoryIds:categories}),(e)=>Boolean(e.details.categoryId));});
+test('validateTaskInput проверяет границы title, priority и тип completed',()=>{for(const title of ['', ' '.repeat(2), 'x'.repeat(101)])assert.throws(()=>validateTaskInput({title,priority:'low',categoryId:1},{categoryIds:categories}));assert.throws(()=>validateTaskInput({title:'x',priority:'urgent',categoryId:1},{categoryIds:categories}));assert.throws(()=>validateTaskInput({completed:'false'},{partial:true,categoryIds:categories}));assert.equal(validateTaskInput({title:'x'.repeat(100),priority:'low',categoryId:1},{categoryIds:categories}).title.length,100);});
